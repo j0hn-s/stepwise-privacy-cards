@@ -29,6 +29,11 @@ dependencies = [
     "requests",
     "jupyterlab>=4.0",
     "nbconvert>=7.0",
+    # Cryptographic evidence layer — Ed25519 signing of consent receipts
+    # and coordinator-side hash-chain blocks. See
+    # docs/specifications/EVIDENCE_SCAFFOLDING.md.
+    "cryptography>=42",
+    "authlib>=1.3",
 ]
 
 [project.optional-dependencies]

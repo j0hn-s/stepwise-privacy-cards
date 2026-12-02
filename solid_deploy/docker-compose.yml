@@ -1,24 +1,97 @@
 services:
-  css:
+  css-0:
     # Community Solid Server (CSS) is the W3C-aligned reference implementation
     # of the Solid Protocol. See https://github.com/CommunityGroup/community-server
+    #
+    # platform: linux/amd64 is required on Apple Silicon — the 7.1.x image
+    # series has no published arm64 manifest (confirmed via `docker manifest
+    # inspect`; 7.0.0 and `latest` do, 7.1.6/7.1.7 do not). Runs fine under
+    # Rosetta emulation; pin stays at 7.1.7 for reproducibility rather than
+    # floating to `latest`.
+    #
+    # All three instances share THIS container's network namespace
+    # (css-1/css-2 declare network_mode: service:css-0 below) rather than
+    # each having their own. Two things forced this, both confirmed
+    # directly against CSS's server logs, not assumed:
+    #   1. CSS rejects any request whose Host header doesn't match its
+    #      configured --baseUrl ("outside the configured identifier
+    #      space") — so cross-container requests need every instance
+    #      reachable under the *exact* hostname it was configured with.
+    #   2. CSS separately rejects any WebID claim over plain HTTP unless
+    #      the host is *literally* "localhost" ("The URI claim could not
+    #      be verified as secure... Expected: ...HTTPS...or a localhost
+    #      with port number HTTP URI") — ruling out a shared custom
+    #      hostname (tried first; see git history), since "localhost"
+    #      inherently means a different loopback per container.
+    # Sharing one network namespace satisfies both at once: "localhost"
+    # genuinely is the same interface for all three, so baseUrl stays
+    # literally http://localhost:PORT/ everywhere, and solid_deploy/
+    # populate.py's cross-instance requests actually land on the right
+    # container instead of looping back to whichever one made the call.
     image: solidproject/community-server:7.1.7
-    container_name: flta-css
+    platform: linux/amd64
+    container_name: flta-css-0
     ports:
       - "3000:3000"
+      - "3001:3001"
+      - "3002:3002"
     command: >
       -c /config/dynamic-pods.json
       --baseUrl http://localhost:3000/
       --port 3000
     volumes:
       - ./css-config:/config:ro
-      - css-data:/data
+      - css-data-0:/data
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/.well-known/openid-configuration"]
       interval: 5s
       timeout: 3s
       retries: 12
 
+  css-1:
+    image: solidproject/community-server:7.1.7
+    platform: linux/amd64
+    container_name: flta-css-1
+    network_mode: "service:css-0"
+    depends_on:
+      - css-0
+    command: >
+      -c /config/dynamic-pods.json
+      --baseUrl http://localhost:3001/
+      --port 3001
+    volumes:
+      - ./css-config:/config:ro
+      - css-data-1:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/.well-known/openid-configuration"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  css-2:
+    image: solidproject/community-server:7.1.7
+    platform: linux/amd64
+    container_name: flta-css-2
+    network_mode: "service:css-0"
+    depends_on:
+      - css-0
+    command: >
+      -c /config/dynamic-pods.json
+      --baseUrl http://localhost:3002/
+      --port 3002
+    volumes:
+      - ./css-config:/config:ro
+      - css-data-2:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3002/.well-known/openid-configuration"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
 volumes:
-  css-data:
+  css-data-0:
+    driver: local
+  css-data-1:
+    driver: local
+  css-data-2:
     driver: local

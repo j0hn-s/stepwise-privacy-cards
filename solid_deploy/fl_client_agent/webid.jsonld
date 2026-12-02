@@ -1,0 +1,21 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/solid/terms",
+    "https://www.w3.org/2018/credentials/v1"
+  ],
+  "@id": "https://fl-client-agent.flta.example.org/webid#me",
+  "type": "Person",
+  "publicKey": [
+    {
+      "id": "https://fl-client-agent.flta.example.org/webid#me#key-0",
+      "controller": "https://fl-client-agent.flta.example.org/webid#me",
+      "publicKeyJwk": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "7Btuol1J1_I_fmQc2hn-70kjU1NXT7FAT93UR0wNTVU",
+        "use": "sig",
+        "alg": "EdDSA"
+      }
+    }
+  ]
+}

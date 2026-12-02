@@ -15,6 +15,8 @@ Three rule families on top of the yaps base rules:
                  - SOLID-WITHDRAW-001
                  - SOLID-LIFECYCLE-001 (participation log past a withdrawal)
                  - SOLID-JURIS-001
+                 - SOLID-SCOPE-001 (consent.scope doesn't cover a declared PET —
+                   roadmap item 6, "make the Solid governance gate real")
 
   The three CONSENT-MISSING/EXPIRED/CONTROLLER rules were previously one
   rule (`SOLID-CONSENT-001`) and have been split because a single rule ID
@@ -58,6 +60,18 @@ SEVERITY_ORDER = {"RED": 3, "AMBER": 2, "GREEN": 1, "INFO": 0}
 
 # Pinned per the citations above.
 GRADINV_EPSILON_THRESHOLD = 4.0
+
+# Roadmap item 6 ("make the Solid governance gate real", docs/STEPWISE_CARDS_ROADMAP.md):
+# the minimum consent.scope grant each primitive needs before a card declaring it
+# may run against a given subject's pod. Deliberately a starter mapping covering
+# only the PET this project actually trains with (FL reads the subject's imaging
+# slice locally each round) — extend as new primitives gain their own data-access
+# pattern. A primitive with no entry here is assumed to require no subject-level
+# data-access grant (e.g. TEE/DP-C/MPC are properties of the aggregation path, not
+# of what they read from any one pod).
+REQUIRED_SCOPE_BY_PRIMITIVE: dict[str, str] = {
+    "FL": "read:imaging-slice",
+}
 
 
 @dataclass
@@ -251,7 +265,60 @@ def riskcal_003(card: dict) -> list[Finding]:
     return []
 
 
-RISKCAL_RULES = [riskcal_001, riskcal_003]
+def _collect_evidence_classes(obj) -> list[str]:
+    """Recursively gather every `evidence_class` string under a card block."""
+    out: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "evidence_class" and isinstance(v, str):
+                out.append(v)
+            else:
+                out.extend(_collect_evidence_classes(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            out.extend(_collect_evidence_classes(item))
+    return out
+
+
+def riskcal_004(card: dict) -> list[Finding]:
+    """Evidence class too weak for the declared threat profile.
+
+    Operationalises the evidence-class hierarchy (and Naman's tamper-evidence
+    concern): an honest-but-curious calibration is fine on a reproducible
+    record, but a malicious-server claim cannot rest on coordinator-signed
+    evidence alone — it needs countersigned / notarised evidence, which is named
+    as future work. See `flta_eval/evidence/limits.py`.
+    """
+    rc = card.get("risk_calibration") or {}
+    threat = rc.get("threat_profile")
+    if not threat:
+        return []
+    from flta_eval.evidence import limits
+
+    classes = _collect_evidence_classes(rc)
+    if not classes:
+        return []
+    best = max((limits.strength(c) for c in classes), default=0)
+    req = limits.required_strength(threat)
+    if best >= req:
+        return []
+    req_name = next(
+        (c for c in limits.EVIDENCE_ORDER if limits.strength(c) == req), "a stronger class"
+    )
+    return [Finding(
+        rule_id="RISKCAL-004",
+        severity="AMBER",
+        title="Evidence class too weak for threat profile",
+        detail=(
+            f"Threat profile {threat!r} requires evidence_class ≥ '{req_name}' "
+            f"(strength {req}); the strongest calibration evidence on the card is "
+            f"strength {best}. Coordinator-signed evidence is insufficient for this "
+            f"profile — countersigned / notarised evidence is named as future work."
+        ),
+    )]
+
+
+RISKCAL_RULES = [riskcal_001, riskcal_003, riskcal_004]
 
 
 # ─── SOLID-* per-subject metadata rules ──────────────────────────────────────
@@ -283,10 +350,13 @@ def solid_consent_expired(pod: dict, *, now: datetime, **_: Any) -> list[Finding
     consent = pod.get("consent") or {}
     if not consent:
         return []  # absence is handled by solid_consent_missing
-    not_after = _parse_iso(consent.get("not_after", ""))
-    if not_after is None or not_after < now:
+    # Schema 2.0 ConsentReceipt uses `expires_at`. Older 1.x cards used
+    # `not_after`. Read either, in that order.
+    expires_str = consent.get("expires_at") or consent.get("not_after") or ""
+    expires_at = _parse_iso(expires_str)
+    if expires_at is None or expires_at < now:
         return [Finding("SOLID-CONSENT-EXPIRED", "RED", "Consent receipt expired",
-                        f"Pod {pod.get('subject_id')} not_after={consent.get('not_after')} "
+                        f"Pod {pod.get('subject_id')} expires_at={expires_str} "
                         f"is in the past relative to evaluation time {now.isoformat()}.")]
     return []
 
@@ -358,10 +428,41 @@ def solid_juris_001(pod: dict, **_: Any) -> list[Finding]:
     return []
 
 
+def solid_scope_001(pod: dict, card: dict, **_: Any) -> list[Finding]:
+    """Consent scope does not cover a PET the card declares running.
+
+    The operationalisation of roadmap item 6: `ConsentReceipt.scope` is
+    signed and stored (flta_eval/evidence/consent.py) but was never
+    compared against what the card's `pet_components` actually declare —
+    the consent mechanism was a lifecycle/validity gate (present,
+    unexpired), not yet a constraint checked against the architecture
+    that will run. This rule is that comparison. Absence of consent
+    entirely is solid_consent_missing's concern, not this rule's.
+    """
+    consent = pod.get("consent") or {}
+    if not consent:
+        return []
+    granted = set(consent.get("scope") or [])
+    declared_pets = set(_primitive_ids(card)) | set(_step_pets(card))
+    missing = [
+        f"{pid} requires {required!r}"
+        for pid in sorted(declared_pets)
+        if (required := REQUIRED_SCOPE_BY_PRIMITIVE.get(pid)) and required not in granted
+    ]
+    if missing:
+        return [Finding(
+            "SOLID-SCOPE-001", "RED", "Consent scope does not cover declared architecture",
+            f"Pod {pod.get('subject_id')} consent.scope={sorted(granted)} does not "
+            f"grant what the card's declared architecture needs: {'; '.join(missing)}. "
+            "The card declares a computation this subject never authorised.",
+        )]
+    return []
+
+
 SOLID_RULES = [
     solid_consent_missing, solid_consent_expired, solid_consent_controller,
     solid_consent_signature, solid_withdraw_001,
-    solid_lifecycle_001, solid_juris_001,
+    solid_lifecycle_001, solid_juris_001, solid_scope_001,
 ]
 
 
@@ -399,6 +500,7 @@ def project_residual_for_subject(card: dict, pod: dict, *, now: datetime) -> dic
     findings.extend(solid_withdraw_001(pod))
     findings.extend(solid_lifecycle_001(pod))
     findings.extend(solid_juris_001(pod))
+    findings.extend(solid_scope_001(pod, card))
 
     red = any(f.severity == "RED" for f in findings)
     amber = any(f.severity == "AMBER" for f in findings)

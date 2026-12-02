@@ -43,9 +43,23 @@ def config_hash(config: dict[str, Any]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _find_repo_root() -> Path:
+    """Walk up from this file until a `.git` directory is found.
+
+    Replaces a hard-coded `parents[3]`, which resolved to the user's home
+    area rather than the repository root and made `git_commit` silently return
+    'uncommitted' — so every result record carried no real provenance.
+    """
+    here = Path(__file__).resolve()
+    for parent in (here, *here.parents):
+        if (parent / ".git").exists():
+            return parent
+    return Path.cwd()
+
+
 def git_commit(repo_root: Path | None = None) -> str:
     """HEAD commit hash; 'uncommitted' if not in a git tree."""
-    cwd = repo_root or Path(__file__).resolve().parents[3]
+    cwd = repo_root or _find_repo_root()
     try:
         out = subprocess.check_output(
             ["git", "-C", str(cwd), "rev-parse", "HEAD"],

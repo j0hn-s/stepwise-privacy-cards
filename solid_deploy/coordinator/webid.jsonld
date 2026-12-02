@@ -1,0 +1,21 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/solid/terms",
+    "https://www.w3.org/2018/credentials/v1"
+  ],
+  "@id": "https://coordinator.flta.example.org/webid#me",
+  "type": "Person",
+  "publicKey": [
+    {
+      "id": "https://coordinator.flta.example.org/webid#me#key-0",
+      "controller": "https://coordinator.flta.example.org/webid#me",
+      "publicKeyJwk": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "TSzIlxEMk_cQ2qvzWmt5u87lQmdcmUkQJt2Zy_-zqvk",
+        "use": "sig",
+        "alg": "EdDSA"
+      }
+    }
+  ]
+}

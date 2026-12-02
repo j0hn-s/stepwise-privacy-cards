@@ -1,0 +1,73 @@
+:root {
+  --bg: #fafafa;
+  --fg: #111;
+  --muted: #666;
+  --border: #d8d8d8;
+  --red: #c0392b;
+  --amber: #d68910;
+  --green: #27ae60;
+  --accent: #1f6feb;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.app-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr 360px;
+  grid-template-rows: 56px 1fr auto auto;
+  grid-template-areas:
+    "header header header"
+    "vars   columns stepper"
+    "rules  rules   rules"
+    "sat    sat     sat"
+    "evid   evid    evid";
+  min-height: 100vh;
+}
+
+.panel {
+  border: 1px solid var(--border);
+  background: white;
+  padding: 12px;
+  overflow: auto;
+}
+
+.header { grid-area: header; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); background: white; }
+.vars   { grid-area: vars; }
+.columns { grid-area: columns; }
+.stepper { grid-area: stepper; }
+.rules  { grid-area: rules; }
+.sat    { grid-area: sat; }
+.evid   { grid-area: evid; }
+
+.severity-RED   { color: var(--red); }
+.severity-AMBER { color: var(--amber); }
+.severity-GREEN { color: var(--green); }
+.severity-INFO  { color: var(--muted); }
+
+.badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.badge.RED   { background: #fdecea; color: var(--red); }
+.badge.AMBER { background: #fdf2e3; color: var(--amber); }
+.badge.GREEN { background: #eafaf1; color: var(--green); }
+
+label { display: block; margin: 8px 0 2px; font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+input[type="range"], input[type="number"], select { width: 100%; }
+button { padding: 6px 12px; border-radius: 4px; border: 1px solid var(--border); background: white; cursor: pointer; }
+button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+
+.warning {
+  padding: 8px 12px;
+  background: #fdf2e3;
+  border-left: 3px solid var(--amber);
+  color: #6e4b1a;
+  font-size: 12px;
+  margin-bottom: 8px;
+}

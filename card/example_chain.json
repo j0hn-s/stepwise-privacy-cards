@@ -1,12 +1,12 @@
 {
-  "card_id": "CARD-flta-fl-bloodmnist-202605",
-  "schema_version": "1.2",
-  "title": "FLTA hypothetical: cross-device FL on BloodMNIST under FL + TEE + DP-C",
-  "description": "Hypothetical cross-device federated learning on the MedMNIST v2 BloodMNIST benchmark — 200 data subjects across the EU contributing pod-resident blood-cell-image slices to a federated classifier. Aggregation runs inside a TEE on an EU cloud region; the released model satisfies a stated central-DP bound. This card is the worked example accompanying the FLTA 2026 short paper.",
-  "created": "2026-05-25",
-  "last_updated": "2026-05-25",
+  "card_id": "CARD-cpsiotsec-medcps-fl-bloodmnist-202606",
+  "schema_version": "2.0",
+  "title": "Medical-CPS FL on BloodMNIST under FL + TEE + DP-C across a multi-IdP Solid pod federation",
+  "description": "Federated learning on the MedMNIST v2 BloodMNIST benchmark — a published 17,092-image blood-cell microscopy dataset [Yang et al., Sci. Data 2023], used here in its entirety; no images are generated synthetically. The deployment is instantiated as a medical-CPS scenario in which 500 simulated patient identities each hold a pod-resident slice of the BloodMNIST corpus. The 500-patient figure is representative of a rare-disease cohort and sits inside the FLamby cross-silo regime of 2–50 institutional clients [du Terrail et al., NeurIPS D&B 2022]. Pods are distributed across between 1 and 5 Community Solid Server instances (the dashboard exposes the full 1–5 range; the paper reports 1, 2, and 3 — single-hospital, dual-hospital, three-hospital consortium — as the comparison points where the qualitative behaviour of the rule engine changes). Aggregation runs under FedAvg + DP-SGD on a Flower + Opacus + PyTorch substrate, optionally inside an AWS Nitro Enclave (TEE ablation). The released model is calibrated against per-record LiRA/RMIA, subject-level MIA [Suri et al., PoPETs 2023], gradient inversion, and a one-run canary audit with CANIFE-crafted canaries [Steinke, Nasr, Jagielski NeurIPS 2023; Maddock et al. ICLR 2023]. The card is the canonical worked instance accompanying the CPSIoTSec 2026 paper and validates against YAPS schema 2.0.",
+  "created": "2026-06-03",
+  "last_updated": "2026-06-03",
   "status": "review",
-  "authors": ["Privacy Explorer — FLTA 2026 example"],
+  "authors": ["CPSIoTSec 2026 submission (anonymised for double-blind review)"],
 
   "architecture_pattern": {
     "stack_ref": "S-01",
@@ -16,47 +16,82 @@
   "pet_components": [
     {
       "primitive_id": "FL",
-      "role": "Local data retention — each subject's pod hosts their imaging slice; only DP-noised model updates leave the pod.",
+      "role": "Cross-silo federated learning: each pod hosts a subject's imaging slice; only DP-noised gradients leave the pod.",
       "implementation_status": "deployed",
+      "device_class": "edge-gateway",
       "tooling": [
-        {"name": "Flower", "version": "1.10", "url": "https://flower.ai/",
-         "licence": "Apache 2.0",
-         "notes": "Reference client/server framework; the evaluation harness uses a minimal numpy FedAvg implementation for reproducibility (see flta_eval/fl.py)."}
+        {
+          "name": "Flower",
+          "version": "1.10",
+          "url": "https://flower.ai/",
+          "licence": "Apache 2.0",
+          "notes": "Sole FL substrate [Beutel et al. arXiv:2007.14390]. The harness uses `flwr.simulation` for local development and `flwr.server` for the cross-IdP Solid federation experiment; the same code path serves both modes."
+        },
+        {
+          "name": "PyTorch",
+          "version": "2.3",
+          "url": "https://pytorch.org/",
+          "licence": "BSD-3-Clause",
+          "notes": "Target model substrate."
+        }
       ],
       "parameters": {
         "aggregation_strategy": "FedAvg",
-        "rounds": 30,
-        "clients_per_round": 50,
-        "min_clients_per_round": 40,
+        "rounds": 20,
+        "clients_per_round": 100,
+        "min_clients_per_round": 80,
         "client_lr": 0.05,
-        "client_batch_size": 32
+        "client_batch_size": 32,
+        "non_iid_partition": "Dirichlet(alpha=0.5) per Hsu et al. arXiv:1909.06335"
       },
-      "parameter_notes": "Cross-device FL pattern per Kairouz et al. (Foundations and Trends in ML, 2021) §3. Non-IID partition: Dirichlet(α=0.5) per Hsu et al. 2019."
+      "parameter_notes": "Cross-silo FL pattern per Kairouz et al. (Foundations and Trends in ML, 2021) §3. The 500-subject / 50-pod scale sits inside the FLamby cross-silo regime of 2–50 clients [du Terrail et al., NeurIPS D&B 2022], below the 71-site upper bound established by Pati et al. (Nat. Commun. 2022)."
     },
     {
       "primitive_id": "TEE",
       "role": "Hardware isolation of aggregation server — enclave protects intermediate model state from the cloud operator.",
       "implementation_status": "deployed",
+      "device_class": "cloud-tee",
       "tooling": [
-        {"name": "AWS Nitro Enclaves",
-         "url": "https://aws.amazon.com/ec2/nitro/nitro-enclaves/",
-         "licence": "proprietary"}
+        {
+          "name": "AWS Nitro Enclaves",
+          "url": "https://aws.amazon.com/ec2/nitro/nitro-enclaves/",
+          "licence": "proprietary",
+          "notes": "Cloud-TEE substrate. Performance envelope follows Casella arXiv:2501.11558 (2025), §4: VM-based TEEs impose ≤1.5× overhead on aggregation across three DL models on three datasets. Cloud-TEE trust chain terminates at AWS rather than at silicon root-of-trust; see paper §VI and docs/TEE_ABLATION.md for the limitations discussion."
+        }
       ],
       "parameters": {
         "vendor": "AWS Nitro Enclaves",
         "memory_mb": 4096,
-        "side_channel_mitigations": "memory encryption enabled; no hyperthreading on enclave vCPUs"
+        "attestation_pcr0_pinned": true,
+        "side_channel_mitigations": "memory encryption enabled; no hyperthreading on enclave vCPUs; not protected against DDR5 row-buffer timing side channels per tee.fail (2024)"
       },
-      "parameter_notes": "Per-round attestation; measurement pinned in change-control log."
+      "parameter_notes": "Per-round attestation. Side-channel limits explicitly acknowledged per tee.fail 2024. Trail of Bits (2024) walkthrough on Nitro attestation structure is the practical reference for what the attestation receipt establishes vs what reviewers may assume.",
+      "attestation_evidence": {
+        "location": "results/sq6/attestation_round_${ROUND}.json",
+        "evidence_class": "signed-record",
+        "produced_by": "aws:nitro:enclave-attestation",
+        "notes": "Nitro attestation document containing PCR0 measurement and AWS-signed certificate chain. Verified by flta_eval/tee/verify_attestation.py before each round is committed to the result record."
+      }
     },
     {
       "primitive_id": "DP-C",
-      "role": "Formal output disclosure bound — Gaussian mechanism applied to per-client gradients before aggregation; RDP composition across rounds.",
+      "role": "Formal output disclosure bound — Gaussian mechanism applied per-client before aggregation; RDP + PRV composition across rounds.",
       "implementation_status": "deployed",
+      "device_class": "aggregator",
       "tooling": [
-        {"name": "Opacus / dp_accounting",
-         "url": "https://opacus.ai/",
-         "licence": "Apache 2.0"}
+        {
+          "name": "Opacus",
+          "version": "1.5",
+          "url": "https://opacus.ai/",
+          "licence": "Apache 2.0",
+          "notes": "Integrated with Flower via the Mod interface."
+        },
+        {
+          "name": "dp_accounting (Google)",
+          "url": "https://github.com/google/differential-privacy",
+          "licence": "Apache 2.0",
+          "notes": "PRV accountant [Gopi, Lee, Wutschitz, NeurIPS 2021] alongside the RDP envelope."
+        }
       ],
       "parameters": {
         "epsilon_design_target": 2.0,
@@ -64,73 +99,190 @@
         "noise_mechanism": "Gaussian",
         "clipping_norm": 1.0,
         "noise_multiplier": 1.1,
-        "accounting_method": "RDP (Rényi DP) [Mironov, CSF 2017]; PRV alongside [Gopi et al., NeurIPS 2021]"
+        "accounting_methods": ["RDP [Mironov, CSF 2017]", "PRV [Gopi et al., NeurIPS 2021]"]
       },
-      "parameter_notes": "epsilon_design_target = 2.0 is the *aspirational* DP bound chosen at or below the gradient-inversion threshold ε*=4.0 [Hatamizadeh CVPR 2023; Boenisch USENIX 2023]. It is **not** the measured ε at the configured (σ=1.1, T=20, q=1.0); see risk_calibration.measured_epsilon for the actual accountant outputs. The gap between design target and measured ε is what RISKCAL-002 surfaces and is, by design, where the chain's governance loop intervenes — either by retightening σ/T/q, reducing participation, accepting the higher residual explicitly, or moving to FL + MPC + DP-C (S-03)."
+      "parameter_notes": "Aspirational design-target ε=2.0 chosen below the gradient-inversion ε*=4.0 threshold [Hatamizadeh CVPR 2023 Tab.2; Boenisch USENIX 2023 §6]. Configured σ=1.1 / T=20 / q=1.0 yields accountant ε≈44.6 (RDP) / 24.9 (PRV) — explicitly above target, exercising RISKCAL-002 as a calibration case. The declared-vs-measured gap is the worked example."
     }
   ],
 
   "trust_model": {
-    "summary": "Data subjects are EU residents who have authorised participation via consent receipt stored on their Solid pod. The aggregation server is operated by an EU cloud provider and is treated as honest-but-curious; the TEE isolates aggregation from the host. External analysts are untrusted. The released model is public output bounded by the declared DP guarantee.",
+    "summary": "500 simulated patients across 1–3 Community Solid Server instances. Each subject authorises FL participation via a JWS-signed consent receipt held in their pod. The aggregation server runs in an EU cloud region inside an AWS Nitro Enclave; the host OS is honest-but-curious. The released model is a public output bounded by the operationally calibrated MIA target. External analysts are untrusted. The three-CSS-instance configuration models a consortium with deliberately heterogeneous IdP semantics (one instance with stricter WAC; one with delayed withdrawal sync) to exercise SOLID-* rules at scale.",
     "threat_actors": [
       {
-        "actor": "honest-but-curious aggregation coordinator",
-        "capability": "observes per-client update gradients before the TEE-internal sum",
-        "mitigated_by": "TEE isolates intermediate state from the host OS; DP-C bounds released-model leakage",
-        "residual_risk": "Per-client visibility inside the TEE remains; the gradient-inversion residual is measured (not bounded by the design ε) via the SQ-1 calibration record (see risk_calibration)."
+        "actor": "honest-but-curious aggregation coordinator (Profile A — primary calibration)",
+        "capability": "observes per-client update gradients before TEE-internal sum; can inspect aggregator state outside the enclave",
+        "mitigated_by": "TEE isolates aggregation from host; DP-C bounds released-model leakage; per-round attestation evidence stored on card",
+        "residual_risk": "Per-client gradient visibility inside the enclave remains; gradient-inversion residual is measured and accepted in step 2."
       },
       {
-        "actor": "external motivated intruder (Profile A)",
-        "capability": "queries the released model; has bounded auxiliary data",
-        "mitigated_by": "DP-C guarantee plus the operational attack-rate bound in risk_calibration",
-        "residual_risk": "Worst-record MIA at FPR=10⁻³ bounded at the measured target_advantage."
+        "actor": "malicious edge participant (Profile B — secondary calibration, SQ-8)",
+        "capability": "crafts updates designed to exfiltrate other clients' data via the aggregate [Boenisch et al. EuroS&P 2023 §5]",
+        "mitigated_by": "DP-C bound applies pre-aggregation; the malicious edge cannot bypass clipping on its own update",
+        "residual_risk": "Operationally meaningful ε* shifts by approximately 2× under this profile; the card's risk_calibration carries a distinct measurement under threat_profile: malicious-client to avoid conflating it with Profile A."
+      },
+      {
+        "actor": "external motivated intruder",
+        "capability": "queries the released model; bounded auxiliary data",
+        "mitigated_by": "DP-C guarantee; operational MIA-per-record and MIA-per-subject bounds on the card",
+        "residual_risk": "Worst-record TPR at FPR=10⁻³ bounded at the measured target_advantage."
       }
     ],
     "out_of_scope_threats": [
-      "Adversarial federation participant attacks (Byzantine)",
-      "Hardware-side-channel attacks against the TEE",
-      "Supply-chain compromise of the FL framework or DP library"
+      "Byzantine FL participants",
+      "Hardware side-channel attacks (tee.fail 2024 acknowledged; not defended against)",
+      "Supply-chain compromise of Flower / Opacus / CSS",
+      "Solid pod tamper-evidence in dispute scenarios — the pod owner can delete/modify their own resources (see docs/EVIDENCE_LIMITS.md and paper §VI for the discussion of why this is unaddressed in 2.0 and how it could be addressed in future work)"
     ]
   },
 
   "assurance_targets": {
     "required_artefacts": [
-      {"artefact": "attestation report (TEE layer)",
-       "status": "exists", "location": "internal/attestation/round_*.json"},
-      {"artefact": "RDP accountant log + DP parameter manifest",
-       "status": "exists", "location": "internal/dp/accountant_log.csv"},
-      {"artefact": "FL training protocol + per-round audit log",
-       "status": "exists", "location": "internal/protocol/fl_spec_v2.pdf"},
-      {"artefact": "per-record MIA calibration record (SQ-1)",
-       "status": "exists", "location": "results/sq1/mia_per_record__B__*.json"},
-      {"artefact": "gradient-inversion calibration record (SQ-1)",
-       "status": "exists", "location": "results/sq1/gradient_inversion__GI__*.json"},
-      {"artefact": "per-subject metadata fidelity report (SQ-2)",
-       "status": "exists", "location": "results/sq2/per_subject_fidelity__*.json"},
-      {"artefact": "composability rule-battery report (SQ-3)",
-       "status": "exists", "location": "results/sq3/rule_battery__*.json"},
-      {"artefact": "scalar-vs-stepwise comparison (SQ-5)",
-       "status": "exists", "location": "results/sq5/scalar_vs_stepwise__*.json"}
+      {
+        "artefact": "TEE attestation report",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq6/attestation_round_*.json",
+          "evidence_class": "signed-record",
+          "produced_by": "aws:nitro:enclave-attestation"
+        }
+      },
+      {
+        "artefact": "RDP + PRV accountant log",
+        "status": "exists",
+        "evidence": {
+          "location": "results/accountant_comparison.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "FL training protocol specification",
+        "status": "exists",
+        "evidence": {
+          "location": "docs/specifications/FL_PROTOCOL.md",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Per-record MIA calibration (SQ-1)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq1/mia_per_record__B-LiRA__bloodmnist.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Subject-MIA calibration (SQ-1d)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq1_subject/mia_per_subject__B__bloodmnist.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Gradient inversion measurement (SQ-1b)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq1/gradient_inversion__GI__bloodmnist.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "One-run canary audit with CANIFE-crafted canaries (SQ-1c)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq1/canary_audit__one-run__canife__bloodmnist.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Per-subject metadata fidelity report across 1/2/3 CSS instances (SQ-2)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq2/per_subject_fidelity__instances_*.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "16-chain composability rule battery (SQ-3)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq3/rule_battery__SQ-3__*.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Multi-seed scalar-vs-stepwise ordering comparison (SQ-5)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq5/scalar_vs_stepwise__seeds_*.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "TEE ablation (with/without Nitro Enclave) (SQ-6)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq6/tee_ablation__*.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Device-heterogeneity measurement (SQ-7)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq7/device_heterogeneity__*.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "Compromised-edge attack measurement (SQ-8)",
+        "status": "exists",
+        "evidence": {
+          "location": "results/sq8/compromised_edge__boenisch_variant__*.json",
+          "evidence_class": "reproducible-record"
+        }
+      },
+      {
+        "artefact": "JWS-signed consent receipts on each pod",
+        "status": "exists",
+        "evidence": {
+          "location": "pods/persona_*/consent.jws",
+          "evidence_class": "signed-record",
+          "produced_by": "did:web:patient-${ID}.css-instance-${N}.example.org"
+        }
+      },
+      {
+        "artefact": "Coordinator-side hash-chain commitment per round",
+        "status": "exists",
+        "evidence": {
+          "location": "results/hashchain/round_*.json",
+          "evidence_class": "hash-chain-committed",
+          "produced_by": "did:web:coordinator.example.org",
+          "anchor_log": "internal://hashchain/append_only.log"
+        }
+      }
     ],
-    "current_maturity_stage": 2,
-    "maturity_justification": "Workflow is repeatable and documented. Stage 3 requires formal release log + reviewer sign-off pathway."
+    "current_maturity_stage": 3,
+    "maturity_justification": "Workflow is repeatable and documented; result records are reproducible from config + seed + dataset hash. Stage 4 would require external accreditation and an audit-body review pathway."
   },
 
   "governance_controls": {
     "output_control": "human-review",
-    "access_control": "Per-pod WAC/ACP rules; each subject grants the FL client read access to their data resource only.",
-    "change_control": "Parameter changes (ε, clipping, aggregation strategy) require change-control log entry + governance review.",
+    "access_control": "Per-pod WAC/ACP rules; each subject grants the FL client read access to their data resource only. Across the 3-instance configuration, each CSS instance enforces its own WAC; the rule engine projects the card's residual through each subject's pod and detects cross-IdP inconsistencies.",
+    "change_control": "Parameter changes (ε, clipping, σ, T, threat profile, federation topology) require change-control log entry. Card schema bumps require MIGRATION_NOTES.md update in the YAPS framework.",
     "audit_log": true,
-    "dpia_reference": "DPIA-FLTA-EXAMPLE-2026-001",
+    "dpia_reference": "DPIA-CPSIOTSEC-EXAMPLE-2026-001",
     "frameworks_applied": [
       {"framework": "EU AI Act (limited-risk transparency obligations)", "alignment_level": "partial"},
-      {"framework": "ICO PETs Guidance 2023", "alignment_level": "partial"}
+      {"framework": "ICO PETs Guidance 2023", "alignment_level": "partial"},
+      {"framework": "NIST 1500-201 CPS Reference Architecture (trust-zone vocabulary)", "alignment_level": "aspirational"}
     ]
   },
 
   "deployment_context": {
     "sector_ref": "healthcare",
-    "sub_sector": "federated medical-imaging classification benchmark",
+    "sub_sector": "cross-silo federated medical-imaging classification (rare-disease cohort scale)",
+    "cps_subject_type": "patient",
     "data_subjects_jurisdiction": ["EU"],
     "scale": "limited-production"
   },
@@ -151,8 +303,8 @@
       }
     ],
     "standards_alignment": [
-      {"standard": "NIST SP 800-226 (draft)", "alignment_level": "partial",
-       "notes": "RDP accountant satisfies ε-tracking; per-release sensitivity analysis not yet exercised."}
+      {"standard": "NIST SP 800-226 (draft)", "alignment_level": "partial", "notes": "RDP + PRV accountants satisfy ε-tracking; per-release sensitivity analysis exercised in SQ-1."},
+      {"standard": "NIST 1500-201 CPS Reference Architecture", "alignment_level": "aspirational", "notes": "Schema 2.0 trust_zone vocabulary aligned with NIST 1500-201 §3."}
     ]
   },
 
@@ -163,76 +315,134 @@
     "controllers": ["EU"],
     "operators": ["EU"],
     "cross_border_mechanism": null,
-    "notes": "Coherent single-regime deployment: all participants are EU residents; controller and operator are EU. No cross-border mechanism required at this configuration. A future US-region operator step would require SCCs or adequacy and would trigger COMP-JURIS-001 until declared."
+    "notes": "Coherent single-regime deployment: all simulated patients are EU-resident; controller and operator are EU. No cross-border mechanism required at this configuration. Cross-jurisdictional federation is out of scope for the CPSIoTSec 2026 instance but would require per-pod jurisdictional projection through the rule engine."
   },
 
   "risk_calibration": {
-    "mu_dp_design_target": 0.85,
-    "attack_target": {
-      "attack": "MIA",
-      "target_advantage": 0.030,
-      "target_fpr": 0.001,
-      "evidence_ref": "results/sq1/mia_per_record__B-LiRA__*.json"
-    },
-    "measured_epsilon": {
-      "rdp_envelope": 44.57,
-      "prv_gopi_2021": 24.92,
+    "threat_profile": "honest-but-curious-server",
+    "design_target": {
+      "epsilon": 2.0,
       "delta": 1.0e-5,
-      "evidence_ref": "results/accountant_comparison.json",
-      "note": "Measured at the configured (σ=1.1, T=20, q=1.0, δ=10⁻⁵). Both values are well above the design target of 2.0 and above the COMP-GRADINV-001 threshold of 4.0; the chain explicitly accepts the gradient-inversion residual in step 2 (`residual_risk`)."
+      "mu_dp": 0.85,
+      "attack_target": {
+        "attack": "MIA-per-record",
+        "target_advantage": 0.030,
+        "target_fpr": 0.001
+      },
+      "notes": "Aspirational target chosen below the COMP-GRADINV-001 threshold ε*=4.0. Subject-MIA target_advantage (under attack: MIA-per-subject) is reported separately in measured_advantage; the design target_advantage above is calibrated per-record."
     },
-    "operational_interpretation": "Worst-record MIA against the FL-released model is *target-bounded* at TPR=0.030 at FPR=10⁻³ for the budget-bounded intruder profile. The latest paper-scale calibration (n_targets=60, n_shadow_runs=128) recorded worst-record TPR = 0.0496 — exceeding the declared target by 0.020. RISKCAL-002 fires AMBER. The governance interpretation is: either retighten σ/T/q to meet 0.030, accept the higher operational target explicitly in the chain, or move to FL + MPC + DP-C (S-03).",
-    "source_library": "manual",
-    "notes": "The card declares an *aspirational* target_advantage = 0.030 — chosen by the deployment for operational reasons, not derived from the configured DP parameters (which would give a much weaker bound). The Dong, Roth & Su (2022) µ-DP conversion at the configured (σ=1.1, T=20) yields µ_total ≈ 4.07 via the sequential-composition rule for the Gaussian mechanism, well above 0.85 — the design-target µ_dp is not currently achieved by the configured FL settings. This honest declared-vs-measured gap is the worked example."
+    "accountant": {
+      "rdp_envelope": 44.57,
+      "prv": 24.92,
+      "delta": 1.0e-5,
+      "evidence": {
+        "location": "results/accountant_comparison.json",
+        "evidence_class": "reproducible-record"
+      },
+      "notes": "Measured at configured (σ=1.1, T=20, q=1.0). Both well above design target ε=2.0 and above COMP-GRADINV-001 threshold ε*=4.0; the chain explicitly accepts the gradient-inversion residual in step 2."
+    },
+    "empirical_audit": {
+      "method": "canary-one-run",
+      "epsilon_lower_bound": 0.0,
+      "delta": 1.0e-5,
+      "n_canaries": 200,
+      "evidence": {
+        "location": "results/sq1/canary_audit__one-run__canife__bloodmnist.json",
+        "evidence_class": "reproducible-record"
+      },
+      "notes": "One-run audit per Steinke, Nasr, Jagielski NeurIPS 2023 (Outstanding Paper) with CANIFE-crafted canaries per Maddock et al. ICLR 2023 §4. At our shadow budget the audit cannot falsify the design target ε=2; the lower bound is zero. The card therefore carries three operationally distinct ε quantities — design (2), accountant (≈25), empirical-audit lower bound (0) — and the gaps between them are the paper's central operational insight."
+    },
+    "measured_advantage": {
+      "attack_method": "LiRA",
+      "value": 0.0424,
+      "ci_low": 0.006,
+      "ci_high": 0.168,
+      "n_shadows": 64,
+      "n_targets": 60,
+      "evidence": {
+        "location": "results/sq1/mia_per_record__B-LiRA__bloodmnist.json",
+        "evidence_class": "reproducible-record"
+      },
+      "notes": "Tier B paper-scale LiRA (n_shadows=64) at FPR=10⁻³. RMIA confirms verdict at 0.0359 [0.006, 0.110]. Subject-MIA result reported separately in results/sq1_subject/."
+    },
+    "operational_interpretation": "The card declares an aspirational MIA-per-record target_advantage of 0.030 at FPR=10⁻³. The latest paper-scale calibration measures worst-record TPR = 0.0424 (LiRA) — RISKCAL-002 fires AMBER. Subject-level MIA reports its own measured_advantage under attack=MIA-per-subject. The three-way gap between design, accountant, and empirical-audit ε is the worked example: each answers a different operational question (what was promised, what composition admits, what an audit at this shadow budget can falsify).",
+    "source_library": "manual"
   },
 
   "stepwise_chain": [
     {
       "step": 0,
       "name": "Baseline — completely private",
-      "purpose": "Starting state. Each data subject's imaging slice sits in their Solid pod under WAC/ACP control; no FL client has been granted read access.",
+      "purpose": "Starting state. Each patient's imaging slice sits in their Solid pod under WAC/ACP control; no FL client has been granted read access.",
       "exposure_problem_ref": "baseline",
       "pet_added": "none",
-      "trust_assumption_added": "trivial — each subject trusts their own pod's access-control policy",
+      "trust_assumption_added": "trivial — each patient trusts their own pod's access-control policy",
+      "trust_zone": "perception",
       "assurance_anchor": "WAC/ACP rules on each pod; WebID-OIDC authentication",
+      "evidence_anchor": {
+        "location": "pods/persona_*/.acl",
+        "evidence_class": "reproducible-record"
+      },
       "residual_risk": "Trivially private; trivially useless for federated training."
     },
     {
       "step": 1,
       "name": "Authorise FL clients to read pod-resident data",
-      "purpose": "Each subject grants the FL client read access to their data resource via a WAC/ACP rule, evidenced by a signed Consent Receipt.",
+      "purpose": "Each patient grants the FL client read access to their data resource via a WAC/ACP rule, evidenced by a JWS-signed Consent Receipt.",
       "exposure_problem_ref": "EP-04",
       "pet_added": "FL",
       "trust_assumption_added": "honest-but-curious coordinator; participating clients honour pod access-control",
-      "assurance_anchor": "FL training protocol; per-round participation log written back to each pod (participation.jsonld)",
-      "residual_risk": "Per-update gradient leakage [Geiping 2020; Zhu 2019]; coordinator observes per-client updates."
+      "trust_zone": "application",
+      "assurance_anchor": "FL training protocol; per-round participation log written back to each pod (participation.jsonld); signed consent receipt",
+      "evidence_anchor": {
+        "location": "pods/persona_*/consent.jws",
+        "evidence_class": "signed-record",
+        "produced_by": "did:web:patient-${ID}.css-instance-${N}.example.org"
+      },
+      "residual_risk": "Per-update gradient leakage [Geiping et al. NeurIPS 2020; Zhu et al. NeurIPS 2019]; coordinator observes per-client updates."
     },
     {
       "step": 2,
       "name": "Bound per-update leakage via central DP",
-      "purpose": "Address per-update leakage; bound what the released model reveals about any individual subject.",
+      "purpose": "Address per-update leakage; bound what the released model reveals about any individual patient or subject.",
       "exposure_problem_ref": "EP-04",
       "pet_added": "DP-C",
-      "trust_assumption_added": "trusted curator (the aggregator); named composition theorem (RDP)",
-      "assurance_anchor": "RDP accountant log; DP parameter manifest; risk_calibration block with measured target_advantage",
-      "residual_risk": "Coordinator still observes DP-noised individual updates. accepted residual: gradient inversion at the configured (σ=1.1, T=20) — measured ε is 44.6 (RDP) / 24.9 (PRV), above the design target ε=2.0 and above COMP-GRADINV-001's ε*=4.0. The residual is accepted because the gradient-inversion empirical PSNR is below the 15 dB recognisability threshold for the σ values tested; the rule fires AMBER for surfacing."
+      "trust_assumption_added": "trusted curator (the aggregator); named composition theorem (RDP + PRV)",
+      "trust_zone": "platform",
+      "assurance_anchor": "RDP + PRV accountant log; DP parameter manifest; risk_calibration block with three first-class ε quantities and measured target_advantage",
+      "evidence_anchor": {
+        "location": "results/accountant_comparison.json",
+        "evidence_class": "reproducible-record"
+      },
+      "residual_risk": "Coordinator still observes DP-noised individual updates. accepted residual: gradient inversion at configured (σ=1.1, T=20) — measured ε is 44.6 (RDP) / 24.9 (PRV), above design target and above COMP-GRADINV-001's ε*=4.0. The residual is accepted because gradient-inversion empirical PSNR is below the 15 dB recognisability threshold for the σ values tested; the rule fires AMBER for surfacing."
     },
     {
       "step": 3,
-      "name": "Protect aggregation environment",
+      "name": "Protect aggregation environment via TEE",
       "purpose": "Aggregator runs on cloud infrastructure; protect data-in-use from the cloud operator and the host OS.",
       "exposure_problem_ref": "EP-03",
       "pet_added": "TEE",
-      "trust_assumption_added": "hardware-anchored trust (vendor + attestation chain)",
-      "assurance_anchor": "per-round attestation report; enclave measurement; side-channel mitigation declaration",
-      "residual_risk": "Hardware vendor compromise; Spectre-class side channels not covered by declared mitigations. accepted residual: coordinator visibility inside the enclave — closing this would require S-03 (FL + MPC + DP-C); the cost/benefit is workshop-pending."
+      "trust_assumption_added": "vendor + attestation chain (cloud-TEE; trust chain terminates at AWS, not at silicon root-of-trust)",
+      "trust_zone": "enclave",
+      "assurance_anchor": "Per-round Nitro attestation report; enclave PCR0 measurement; side-channel-mitigation declaration (with tee.fail 2024 acknowledged)",
+      "evidence_anchor": {
+        "location": "results/sq6/attestation_round_*.json",
+        "evidence_class": "signed-record",
+        "produced_by": "aws:nitro:enclave-attestation"
+      },
+      "residual_risk": "Hardware vendor compromise; Spectre-class side channels not covered by declared mitigations; physical-layer DDR5 timing side channels per tee.fail 2024 acknowledged. accepted residual: cloud-TEE trust chain terminates at AWS — closing this to a hardware root-of-trust would require migration to on-prem TEE (SGX/TrustZone). The cloud-TEE limit is articulated honestly in paper §VI."
     }
   ],
 
   "change_log": [
     {
+      "date": "2026-06-03",
+      "change": "Migrated to YAPS schema 2.0. 500 patients across 1–5 CSS instances (1/2/3 reported in paper). FL substrate: Flower + Opacus + PyTorch. Added subject-MIA, one-run canary audit with CANIFE-crafted canaries, TEE ablation (Nitro), device-class heterogeneity simulation, and compromised-edge attack. risk_calibration restructured into design_target / accountant / empirical_audit / measured_advantage sub-blocks per Desfontaines 2023, Kulynych et al. NeurIPS 2024, Steinke et al. NeurIPS 2023. threat_profile made explicit per Boenisch et al. EuroS&P 2023 §5.",
+      "author": "CPSIoTSec 2026 submission"
+    },
+    {
       "date": "2026-05-25",
-      "change": "FLTA 2026 example chain. Cross-device FL on BloodMNIST under a single EU regulatory frame. risk_calibration.attack_target populated with the operational MIA bound; gradient-inversion residual explicitly accepted with reference to the ε threshold from Hatamizadeh 2023 / Boenisch 2023.",
+      "change": "FLTA 2026 v.4 example chain (schema 1.2). Cross-device FL on BloodMNIST under a single EU regulatory frame at 200-subject scale. Pre-CPSIoTSec rework.",
       "author": "Privacy Explorer"
     }
   ]

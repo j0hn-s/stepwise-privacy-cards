@@ -1,24 +1,108 @@
 # Stepwise privacy cards for federated learning
 
-Companion artefact to the short paper *Beyond scalar epsilon: stepwise privacy cards for federated learning*. An end-to-end, reproducible evaluation harness across two tiers — Tier A (numpy MLP, ~5 min on CPU) and Tier B (PyTorch CNN + shadow-target FL parity, ~10 min on Apple Silicon MPS). The harness runs on the **MedMNIST v2 BloodMNIST** benchmark and exercises three FL-native attack evaluations (per-record MIA with both LiRA and RMIA-online meta-classifiers, Geiping-style gradient inversion, and a held-out canary audit producing an empirical ε lower bound), a 200-pod Solid federation mock with optional deployment against a real Community Solid Server, a deterministic rule engine, and a 16-chain composability battery cross-checked against hand-authored expectations.
+Companion artefact to the CPSIoTSec 2026 submission *Beyond scalar epsilon: stepwise privacy cards for medical-CPS federated learning*. An end-to-end, reproducible evaluation harness built on **Flower + Opacus + PyTorch**. A single substrate, configured at paper scale; everything in the paper is directly reproducible by re-running the harness on the same configuration. The harness runs on the **MedMNIST v2 BloodMNIST** benchmark, federated across 500 simulated patients distributed across 1–5 Community Solid Server instances (1/2/3 reported in the paper; up to 5 supported by the dashboard), and exercises five FL-native attack evaluations (per-record LiRA + RMIA, subject-MIA, gradient inversion, one-run canary audit with CANIFE-crafted canaries, and a compromised-edge attack adapted from Boenisch EuroS&P 2023), a TEE ablation (AWS Nitro Enclaves vs no-TEE baseline), a device-heterogeneity simulation, a deterministic rule engine, and a 16-chain composability battery cross-checked against hand-authored expectations.
 
-This repo is the empirical complement to the *Privacy Explorer / YAPS* framework (the parent privacy-engineering project: https://github.com/j0hn-s/privacy-explorer).
+This repo is the **instance** (C3 in the paper's contribution chain) complementing the **framework** (C2) in the parent [Privacy Explorer / YAPS](https://github.com/j0hn-s/privacy-explorer) project. See `yaps/FRAMEWORK_VS_INSTANCE.md` in that repo for the explicit distinction.
+
+The card validates against YAPS **schema 2.0**. See `yaps/MIGRATION_NOTES.md` for the schema diff and the academic anchors that motivate each new field.
 
 ---
 
-## What is in this repo
+## Repository layout
 
-| Path | What it is |
+Committed files are shown in plain text; generated or local-only files are noted with `[GITIGNORED]`. The structure mirrors what `ls` shows in the repo root.
+
+```
+stepwise-privacy-cards/
+│
+├── README.md                       This file
+├── LICENSE
+├── CITATION.cff
+├── Makefile                        Tier A: prepare / eval / multi-seed; Tier B: install-sota / sota
+├── pyproject.toml
+├── requirements.txt
+├── .gitignore                      Marks all generated artefacts + local-only files
+│
+├── flta_eval/                      The harness package
+│   ├── datasets.py                 BloodMNIST loader + Dirichlet(α=0.5) partition
+│   ├── fl.py                       FL substrate: Flower + Opacus + PyTorch CNN
+│   ├── attacks.py                  Shadow-pool LiRA, RMIA, subject-MIA, gradient inversion,
+│   │                               one-run + CANIFE canary audit, compromised-edge attack
+│   ├── audit.py                    Deterministic seed derivation + config hashing + 5-field record
+│   ├── pods.py                     Pod generator — 500-patient federation
+│   ├── rules.py                    In-tree rule-engine evaluator (validates schema 2.0 cards)
+│   ├── chains.py                   16-chain composability battery generator
+│   ├── tee/                        TEE ablation: Nitro Enclave entrypoint + attestation verify
+│   └── evidence/                   JWS signing + coordinator-side hash-chain (W6)
+│
+├── notebooks/                      Walkthrough + per-SQ inspection notebooks
+│   ├── 00_walkthrough.ipynb
+│   ├── sq1-calibration/            01–05: per-record MIA, gradient inversion, canary audit,
+│   │                                      shadow-pool calibration, subject-MIA
+│   ├── sq2-metadata/               Per-subject fidelity across 1/2/3 CSS instance counts
+│   ├── sq3-composability/          16-chain rule battery
+│   ├── sq5-comparison/             Multi-seed scalar-vs-stepwise ordering
+│   ├── sq6-tee-ablation/           TEE on/off comparison
+│   ├── sq7-device-het/             Device-heterogeneity outcomes
+│   └── sq8-compromised-edge/       Boenisch-variant attack against the federation
+│
+├── card/
+│   ├── example_chain.json          The worked privacy card (schema 2.0)
+│   ├── battery_expected.json       Hand-authored expected rule firings (SQ-3 ground truth)
+│   └── chains/                     [GITIGNORED] 16 generated chains, built by prepare.py
+│
+├── scripts/
+│   ├── prepare.py                  One-shot generator: BloodMNIST + partition + pods + battery
+│   ├── compare_accountants.py      RDP envelope vs PRV side-by-side
+│   └── multi_seed_sq5.py           Multi-seed ordering-stability runner
+│
+├── solid_deploy/                   Solid pod federation
+│   ├── README.md
+│   ├── docker-compose.yml          1, 2, or 3 CSS instances + IdPs
+│   ├── populate.py                 500-patient pod provisioning
+│   └── dashboard/                  Interactive cross-IdP federation dashboard (W3)
+│
+├── docs/
+│   ├── METHODOLOGY.md              Two-tier evaluation methodology; variable-definition table
+│   ├── SCHEMAS.md                  Pod resource classes + result-record format
+│   ├── THREAT_MODEL.md             Threat profiles in scope and out of scope
+│   ├── EVIDENCE_LIMITS.md          Tamper-evidence discussion (Naman Goel's concern)
+│   ├── TEE_ABLATION.md             SQ-6 design + cloud-TEE limits discussion
+│   ├── DEVICE_HETEROGENEITY.md     SQ-7 design + rationale per device class
+│   ├── ENVIRONMENT.md              Setup, dependencies, mock vs real
+│   ├── PRIVACY_EXPLORER_MAP.md     Per-module mapping into the parent Privacy Explorer repo
+│   ├── SOTA_SCAN.md                [GITIGNORED] Working research scan, local-only
+│   └── specifications/             Supplementary specifications
+│       ├── LIBRARIES.md            Rationale + academic anchor per third-party dependency
+│       └── FL_PROTOCOL.md          FL training protocol the card commits to (forthcoming)
+│
+├── data/                           [GITIGNORED] Generated by prepare.py
+├── pods/                           [GITIGNORED] Generated by prepare.py
+├── results/                        [GITIGNORED] Generated by notebooks/scripts
+│   ├── sq1/                            Per-record MIA, gradient inversion, canary audit
+│   ├── sq1_subject/                    Subject-MIA
+│   ├── sq2/                            Per-subject fidelity across 1/2/3 CSS instances
+│   ├── sq3/                            16-chain composability battery
+│   ├── sq5/                            Multi-seed scalar-vs-stepwise ordering
+│   ├── sq6/                            TEE ablation (attestation receipts + outcomes)
+│   ├── sq7/                            Device-heterogeneity
+│   ├── sq8/                            Compromised-edge attack
+│   ├── hashchain/                      Coordinator-side hash-chain commitments per round
+│   └── accountant_comparison.json      RDP vs PRV side-by-side
+│
+└── paper/                          [GITIGNORED] Manuscript iterated locally; not pushed
+    └── (drafts, figures, LaTeX/Word artefacts)
+└── BLOG_DRAFT.md                   [GITIGNORED] Plain-language summary draft
+```
+
+**What is committed vs generated:**
+
+| Committed | Gitignored (generated or local-only) |
 |---|---|
-| [`flta_eval/`](flta_eval/) | The harness: `datasets`, `fl` (Tier A numpy MLP), `fl_torch` (Tier B PyTorch CNN), `attacks` (LiRA + RMIA-online + shadow pool + CIs), `pods`, `rules`, `chains`, `audit` |
-| [`notebooks/`](notebooks/) | Walkthrough + study-question notebooks (SQ-1a MIA, SQ-1b gradient inversion, SQ-1c canary audit, **SQ-1d SOTA-faithful baseline**, SQ-2/3/5) |
-| [`card/example_chain.json`](card/example_chain.json) | The worked privacy card the evaluation calibrates |
-| [`card/battery_expected.json`](card/battery_expected.json) | Hand-authored expected rule firings (independent of the rule engine) |
-| [`scripts/`](scripts/) | `prepare.py` (one-shot generator: BloodMNIST + partition + pods + battery), `compare_accountants.py` (RDP envelope vs PRV side-by-side), `multi_seed_sq5.py` (multi-seed ordering-stability runner) |
-| [`solid_deploy/`](solid_deploy/) | Optional: docker-compose Community Solid Server + populate script |
-| [`docs/`](docs/) | [`METHODOLOGY.md`](docs/METHODOLOGY.md) · [`SCHEMAS.md`](docs/SCHEMAS.md) · [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [`ENVIRONMENT.md`](docs/ENVIRONMENT.md) · [`PRIVACY_EXPLORER_MAP.md`](docs/PRIVACY_EXPLORER_MAP.md) — extended methodology, data structures, threat profiles, environment notes, and the per-module mapping into the parent Privacy Explorer repo |
-
-The paper itself (manuscript + figures) is held outside this repository and released separately. The configured-card example in [`card/example_chain.json`](card/example_chain.json) is the canonical worked example the paper refers to.
+| `flta_eval/`, `notebooks/`, `scripts/`, `solid_deploy/` (code) | `data/`, `pods/`, `card/chains/`, `card/battery_manifest.json`, `results/sq*/`, `solid_deploy/css-data/` |
+| `card/example_chain.json`, `card/battery_expected.json` (hand-authored) | `paper/*`, `BLOG_DRAFT.md` |
+| `docs/` (specifications and methodology), `docs/specifications/` | `docs/SOTA_SCAN.md` (working research notes) |
+| `Makefile`, `pyproject.toml`, `requirements.txt`, `README.md`, `LICENSE`, `CITATION.cff`, `.gitignore` | `.venv/`, `__pycache__/`, `*.egg-info/`, `.ipynb_checkpoints/`, OS scratch |
 
 ---
 
